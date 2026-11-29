@@ -16,11 +16,9 @@
 <body class="min-h-screen flex flex-col justify-between antialiased">
 
     <script>
-        // Check session string or localStorage status
-        if(window.location.search.includes('session=premium_unlocked')) {
-            localStorage.setItem('ghostwriter_premium', 'true');
-        }
-        const isPremium = localStorage.getItem('ghostwriter_premium') === 'true';
+        // Premium is decided by the server only: /thanks verifies the Stripe payment and sets a signed cookie,
+        // /api/me reports it. Nothing in this page or in browser storage can unlock Pro.
+        let isPremium = false;
     </script>
 
     <header class="w-full max-w-5xl mx-auto px-6 py-8 flex justify-between items-center">
@@ -31,7 +29,6 @@
         </div>
         <nav class="flex items-center space-x-6">
             <button onclick="document.getElementById('pricingModal').classList.remove('hidden')" class="text-sm text-zinc-400 hover:text-white transition-colors">Pricing Plans</button>
-            <button onclick="resetTier()" class="text-xs text-zinc-600 hover:text-zinc-400 transition-colors">Reset Tier</button>
         </nav>
     </header>
 
@@ -142,18 +139,27 @@
     </footer>
 
     <script>
-        // Update styling matrix if premium authentication handles evaluate to true
-        if(isPremium) {
+        // Update styling when the server confirms a paid session
+        function applyPremiumUI() {
             document.getElementById('tierBadge').innerText = "Premium Account";
             document.getElementById('tierBadge').className = "text-[10px] px-2 py-0.5 rounded-full border bg-amber-500/10 border-amber-500/30 text-amber-400 font-mono tracking-widest uppercase";
-            document.getElementById('lockIcon').innerText = "⚡";
-            
+            document.getElementById('lockIcon').innerText = "\u26A1";
+
             // Strip structural lock characters from drop options string for clarity
             const dropdown = document.getElementById('enginePreset');
             for (let i = 0; i < dropdown.options.length; i++) {
-                dropdown.options[i].text = dropdown.options[i].text.replace(" 🔒", "");
+                dropdown.options[i].text = dropdown.options[i].text.replace(" \uD83D\uDD12", "");
             }
+            updateCounter();
         }
+
+        fetch('/api/me', { credentials: 'same-origin', cache: 'no-store' })
+            .then(r => r.ok ? r.json() : { pro: false })
+            .then(d => {
+                if (d && d.pro === true) { isPremium = true; applyPremiumUI(); }
+                if (/[?&]welcome=1/.test(location.search)) history.replaceState(null, '', location.pathname);
+            })
+            .catch(() => {});
 
         // Feature Guard: Intercept unauthorized attempts to access locked presets
         function checkPresetAccess() {
@@ -207,19 +213,24 @@
             paywallPrompt.classList.add('hidden');
 
             try {
-                const response = await fetch('https://ghostwriter-api.iggy-mw.workers.dev/api/transform', {
+                const response = await fetch('/api/transform', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
+                    credentials: 'same-origin',
                     body: JSON.stringify({ 
                         text, 
                         mode, 
-                        premiumKey: isPremium,
                         preset: selectedPreset // Passing style variables straight downstream
                     })
                 });
                 
                 const data = await response.json();
                 outputArea.innerText = data.result;
+                if (response.status === 402) {
+                    document.getElementById('pricingModal').classList.remove('hidden');
+                    meterContainer.classList.add('hidden');
+                    return;
+                }
 
                 // Feature: Dynamic Score Generation Optimization (Simulation Engine)
                 if (mode === "humanize" && response.status === 200) {
@@ -249,11 +260,6 @@
             } finally {
                 loader.classList.add('hidden');
             }
-        }
-
-        function resetTier() {
-            localStorage.removeItem('ghostwriter_premium');
-            window.location.href = window.location.pathname;
         }
     </script>
 </body>
